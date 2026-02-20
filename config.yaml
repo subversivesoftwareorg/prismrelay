@@ -1,0 +1,22 @@
+# Prismrelay example configuration
+
+source:
+  log_dir: "/data/logs"
+  poll_interval: 2s
+
+api:
+  endpoint: "http://localhost:8080"
+  key: ""
+  timeout: 10s
+  max_retries: 3
+
+batching:
+  size: 100
+  flush_interval: 5s
+
+summary:
+  interval: 5m
+  top_n: 10
+
+state:
+  directory: "/data/state"

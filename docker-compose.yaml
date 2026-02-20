@@ -1,0 +1,20 @@
+services:
+  prismrelay:
+    build: .
+    environment:
+      - PRISMRELAY_API_ENDPOINT=http://prismapi:8080
+      - PRISMRELAY_API_KEY=${PRISMRELAY_API_KEY:-}
+      - PRISMRELAY_LOG_DIR=/data/logs
+      - PRISMRELAY_STATE_DIR=/data/state
+      - PRISMRELAY_POLL_INTERVAL=2s
+      - PRISMRELAY_BATCH_SIZE=100
+      - PRISMRELAY_FLUSH_INTERVAL=5s
+      - PRISMRELAY_SUMMARY_INTERVAL=5m
+    volumes:
+      - logs:/data/logs
+      - state:/data/state
+    restart: unless-stopped
+
+volumes:
+  logs:
+  state:
