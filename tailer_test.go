@@ -290,3 +290,28 @@ func TestTailerSkipsOverlongLine(t *testing.T) {
 	h.poll()
 	h.expect("alice", []string{"a1.example", "a2.example"}, size(content))
 }
+
+func TestTailerRereadsRotatedFileThatIsLarger(t *testing.T) {
+	h := newTailerHarness(t)
+	original := logLines(t, "a1.example", "a2.example")
+	writeFile(t, h.path("alice"), original)
+	h.poll()
+
+	// Rotate by rename. Before the next poll, the new file has already
+	// grown past the old offset, so its size alone does not reveal the
+	// rotation.
+	if err := os.Rename(h.path("alice"), h.path("alice")+".1"); err != nil {
+		t.Fatal(err)
+	}
+	replacement := logLines(t, "b1.example", "b2-longer-host.example", "b3.example", "b4-even-longer-host.example")
+	if size(replacement) <= size(original) {
+		t.Fatal("test setup: replacement must be larger than the original")
+	}
+	writeFile(t, h.path("alice"), replacement)
+	h.poll()
+
+	h.expect("alice", []string{
+		"a1.example", "a2.example",
+		"b1.example", "b2-longer-host.example", "b3.example", "b4-even-longer-host.example",
+	}, size(replacement))
+}

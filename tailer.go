@@ -19,6 +19,11 @@ type Tailer struct {
 	offsets      *OffsetTracker
 	batcher      *Batcher
 	summarizer   *Summarizer
+
+	// files holds the file last read for each user, to notice when the
+	// path starts pointing at a different file. Only Run's goroutine
+	// touches it.
+	files map[string]os.FileInfo
 }
 
 func NewTailer(cfg *Config, offsets *OffsetTracker, batcher *Batcher, summarizer *Summarizer) *Tailer {
@@ -28,6 +33,7 @@ func NewTailer(cfg *Config, offsets *OffsetTracker, batcher *Batcher, summarizer
 		offsets:      offsets,
 		batcher:      batcher,
 		summarizer:   summarizer,
+		files:        make(map[string]os.FileInfo),
 	}
 }
 
@@ -75,6 +81,17 @@ func (t *Tailer) tailFile(ctx context.Context, path string) {
 	}
 
 	offset := t.offsets.Get(username)
+
+	// A different file at the same path (rotated by rename, or deleted and
+	// recreated) is read from the start, even if it has already grown past
+	// the old offset. This only covers files replaced while the relay is
+	// running, and a recreated file that reuses the old inode looks the same;
+	// the size check below still catches those when the new file is shorter.
+	if prev, ok := t.files[username]; ok && !os.SameFile(prev, info) {
+		log.Printf("File %s was replaced, reading from the start", basename)
+		offset = 0
+	}
+	t.files[username] = info
 
 	// Handle log rotation: if file is smaller than offset, reset
 	if info.Size() < offset {
