@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -100,15 +101,27 @@ func (t *Tailer) tailFile(ctx context.Context, path string) {
 		}
 	}
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024) // 1MB max line
-
-	for scanner.Scan() {
-		if ctx.Err() != nil {
+	// Track the offset line by line rather than asking the file for its
+	// position: the reader buffers ahead, so the file position can be past
+	// lines that were never handled.
+	reader := bufio.NewReader(f)
+	pos := offset
+	for ctx.Err() == nil {
+		line, n, err := readLine(reader)
+		if err != nil {
+			// io.EOF here means the file ends partway through a line. The
+			// writer may not have finished it, so leave it for the next poll.
+			if err != io.EOF {
+				log.Printf("Error reading %s: %v", path, err)
+			}
 			break
 		}
+		pos += n
 
-		line := scanner.Bytes()
+		if line == nil {
+			log.Printf("Skipping line longer than %d bytes in %s", maxLineSize, basename)
+			continue
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -123,16 +136,39 @@ func (t *Tailer) tailFile(ctx context.Context, path string) {
 		t.summarizer.Add(username, entry)
 	}
 
-	if err := scanner.Err(); err != nil {
-		log.Printf("Error reading %s: %v", path, err)
-	}
+	t.offsets.Set(username, pos)
+}
 
-	// Update offset to current position (end of last complete line)
-	newOffset, err := f.Seek(0, 1) // current position
-	if err != nil {
-		log.Printf("Error getting position in %s: %v", path, err)
-		return
-	}
+// maxLineSize is the longest log line the tailer will parse. Longer lines are
+// skipped.
+const maxLineSize = 1024 * 1024
 
-	t.offsets.Set(username, newOffset)
+// readLine reads the next newline-terminated line from r. It returns the line
+// without its newline and the number of bytes consumed, newline included. A
+// line longer than maxLineSize is consumed but returned as nil. If r ends
+// before a newline, readLine returns io.EOF and the partial line should be
+// treated as unread.
+func readLine(r *bufio.Reader) (line []byte, n int64, err error) {
+	var buf []byte
+	tooLong := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		n += int64(len(chunk))
+		if !tooLong {
+			buf = append(buf, chunk...)
+			if len(buf) > maxLineSize+1 { // +1 for the newline
+				tooLong, buf = true, nil
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			return nil, n, err
+		}
+		if tooLong {
+			return nil, n, nil
+		}
+		return buf[:len(buf)-1], n, nil
+	}
 }

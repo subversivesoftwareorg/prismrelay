@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -237,4 +238,55 @@ func TestTailerRereadsRotatedFileThatIsSmaller(t *testing.T) {
 	h.poll()
 
 	h.expect("alice", []string{"a1.example", "a2.example", "a3.example", "b1.example"}, size(replacement))
+}
+
+func TestTailerWaitsForPartialLineToComplete(t *testing.T) {
+	h := newTailerHarness(t)
+	complete := logLine(t, "a1.example")
+	partial := logLine(t, "a2.example")
+	cut := len(partial) / 2
+
+	// Poll while the writer is halfway through the second line.
+	writeFile(t, h.path("alice"), complete+partial[:cut])
+	h.poll()
+	h.expect("alice", []string{"a1.example"}, size(complete))
+
+	// Once the line is finished it is dispatched whole.
+	appendFile(t, h.path("alice"), partial[cut:])
+	h.poll()
+	h.expect("alice", []string{"a1.example", "a2.example"}, size(complete+partial))
+}
+
+func TestTailerCancelledPollDoesNotSkipLines(t *testing.T) {
+	h := newTailerHarness(t)
+	content := logLines(t, "a1.example", "a2.example", "a3.example")
+	writeFile(t, h.path("alice"), content)
+
+	// Shutdown cancels the context while the tailer may still be reading.
+	// Lines it did not get to must not count as read.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h.tailer.tailFile(ctx, h.path("alice"))
+	if got := h.offsets.Get("alice"); got != 0 {
+		t.Fatalf("offset after a cancelled read = %d, want 0 (no lines were dispatched)", got)
+	}
+
+	h.poll()
+	h.expect("alice", []string{"a1.example", "a2.example", "a3.example"}, size(content))
+}
+
+func TestTailerSkipsOverlongLine(t *testing.T) {
+	h := newTailerHarness(t)
+	long := testEntry("long.example")
+	long.Path = "/" + strings.Repeat("x", maxLineSize)
+	data, err := json.Marshal(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := logLine(t, "a1.example") + string(data) + "\n" + logLine(t, "a2.example")
+	writeFile(t, h.path("alice"), content)
+
+	// The oversized line is dropped, and it must not stop the lines after it.
+	h.poll()
+	h.expect("alice", []string{"a1.example", "a2.example"}, size(content))
 }
