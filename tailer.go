@@ -87,9 +87,14 @@ func (t *Tailer) tailFile(ctx context.Context, path string) {
 	// the old offset. This only covers files replaced while the relay is
 	// running, and a recreated file that reuses the old inode looks the same;
 	// the size check below still catches those when the new file is shorter.
+	//
+	// Both resets are stored straight away. Otherwise, if the new file is
+	// still empty, the early return below would keep the old offset, and the
+	// next poll would seek into the new file once it grew past that offset.
 	if prev, ok := t.files[username]; ok && !os.SameFile(prev, info) {
 		log.Printf("File %s was replaced, reading from the start", basename)
 		offset = 0
+		t.offsets.Set(username, 0)
 	}
 	t.files[username] = info
 
@@ -97,6 +102,7 @@ func (t *Tailer) tailFile(ctx context.Context, path string) {
 	if info.Size() < offset {
 		log.Printf("File %s appears rotated (size %d < offset %d), resetting", basename, info.Size(), offset)
 		offset = 0
+		t.offsets.Set(username, 0)
 	}
 
 	// Nothing new to read

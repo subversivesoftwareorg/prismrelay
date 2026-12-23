@@ -315,3 +315,47 @@ func TestTailerRereadsRotatedFileThatIsLarger(t *testing.T) {
 		"b1.example", "b2-longer-host.example", "b3.example", "b4-even-longer-host.example",
 	}, size(replacement))
 }
+
+func TestTailerKeepsResetAfterRotationToEmptyFile(t *testing.T) {
+	h := newTailerHarness(t)
+	original := logLines(t, "a1.example", "a2.example")
+	writeFile(t, h.path("alice"), original)
+	h.poll()
+
+	// The poll runs right after rotation, while the new file is still empty.
+	if err := os.Rename(h.path("alice"), h.path("alice")+".1"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, h.path("alice"), "")
+	h.poll()
+
+	// By the next poll the new file has grown past the old offset.
+	replacement := logLines(t, "b1.example", "b2-longer-host.example", "b3.example")
+	appendFile(t, h.path("alice"), replacement)
+	h.poll()
+
+	h.expect("alice", []string{
+		"a1.example", "a2.example",
+		"b1.example", "b2-longer-host.example", "b3.example",
+	}, size(replacement))
+}
+
+func TestTailerKeepsResetAfterTruncationToEmptyFile(t *testing.T) {
+	h := newTailerHarness(t)
+	original := logLines(t, "a1.example", "a2.example")
+	writeFile(t, h.path("alice"), original)
+	h.poll()
+
+	// Truncated in place (as copytruncate does) and polled while empty.
+	writeFile(t, h.path("alice"), "")
+	h.poll()
+
+	replacement := logLines(t, "b1.example", "b2-longer-host.example", "b3.example")
+	appendFile(t, h.path("alice"), replacement)
+	h.poll()
+
+	h.expect("alice", []string{
+		"a1.example", "a2.example",
+		"b1.example", "b2-longer-host.example", "b3.example",
+	}, size(replacement))
+}
