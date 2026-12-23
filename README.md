@@ -11,7 +11,7 @@ A sidecar for the [Prism](https://github.com/subversivesoftwareorg/prism-go) pro
 
 ## Building
 
-Requires Go 1.25.5 or later.
+Requires Go 1.26 or later.
 
 ```bash
 go build -o prismrelay .
